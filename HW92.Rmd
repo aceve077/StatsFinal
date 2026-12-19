@@ -1,0 +1,333 @@
+---
+title: "Hw 9"
+output: html_document
+date: "2026-12-11"
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+# Appendix
+
+Warning for running the code: Whilst I attempted to decrease it, This takes A Long Time to Run. Specifically the SVM section.
+## Setup
+
+```{r setup, include=FALSE}
+
+# library(qdap)
+library(quanteda)
+library(quanteda.textstats)
+library(quanteda.textmodels)
+library(quanteda.textplots)
+library(Matrix)
+library(glmnet)
+library(dplyr)
+library(effectsize)
+library(tree)
+library(randomForest)
+library(MASS)
+library(ISLR)
+library(e1071)
+```
+
+
+Helper functions
+
+```{r}
+
+FormatTags <- function(x) { # create a function with the name my_function
+  y <-gsub(" ", "_",x)
+  y <-gsub("\\]_\\[", " ", y)
+  y <-gsub("[][]", "", y)
+  y <-gsub(",_", " ",y)
+  y <-gsub("'", "",y)
+  y <-gsub("'", "",y)
+  y <-gsub("-", "",y)
+  return(y)
+} 
+
+GetDFM <- function(Source, ID, Text){
+Corpus= corpus(Source, docid_field = ID, text_field = Text)
+Tokens = tokens(Corpus, what = "fastestword")
+DFM <- dfm(Tokens) 
+return(DFM)
+}
+
+
+GetDFMB <- function(Source){
+Corpus= corpus(Source)
+Tokens = tokens(Corpus, what = "fastestword")
+DFM <- dfm(Tokens) 
+return(DFM)
+}
+
+```
+
+load cvs
+
+```{r}
+
+archive.cvs <- read.csv("novels.csv")
+set.seed(4)
+n <- nrow(archive.cvs)
+train_id <- sample(1:n, 0.75*n)
+Train.cvs <- archive.cvs[train_id,]
+Val.cvs   <- archive.cvs[-train_id,]
+
+
+
+```
+
+
+## Train Data Ready
+```{r}
+TrainDataArchive= cbind.data.frame("ID" = c(Train.cvs$id),
+                      "Tags" = c(FormatTags(Train.cvs$tags)),
+                      "Genre" = c(FormatTags(Train.cvs$genres)))
+
+TrainDataArchive = TrainDataArchive |> filter_out(if_any(everything(), is.na))
+
+TrainWords = subset(TrainDataArchive, select = c(ID, Tags, Genre))
+
+TrainDFMGenre <- GetDFM(TrainWords, "ID", "Genre")
+TrainDFMTags <- GetDFM(TrainWords, "ID", "Tags")
+TrainDFMTags <- TrainDFMTags |> dfm_trim(min_termfreq=400)
+dim(TrainDFMTags)
+
+convert(TrainDFMTags, to = "data.frame")
+
+TrainGenres <- convert(TrainDFMGenre, to = "data.frame")
+TrainGenres
+
+YTrain = TrainGenres$yaoi
+XTrainA = convert(TrainDFMTags, to = "data.frame")
+XTrain = subset(XTrainA, select= -c(doc_id))
+
+YTrain2 = factor(YTrain)
+# TrainData= cbind.data.frame("Yaoi" = YTrain, XTrain)
+TrainDataF = cbind.data.frame("Yaoi" = YTrain2, XTrain)
+names(TrainDataF) <- make.names(names(TrainDataF), unique = TRUE)
+
+```
+
+
+## Validation Ready
+
+```{r}
+ValDataArchive= cbind.data.frame("ID" = c(Val.cvs$id),
+                      "Tags" = c(FormatTags(Val.cvs$tags)),
+                      "Genre" = c(FormatTags(Val.cvs$genres)))
+
+ValDataArchive = ValDataArchive |> filter_out(if_any(everything(), is.na))
+
+ValWords = subset(ValDataArchive, select = c(ID, Tags, Genre))
+
+ValDFMGenre <- GetDFM(ValWords, "ID", "Genre")
+ValDFMTags <- GetDFM(ValWords, "ID", "Tags")
+
+ValDFM <- dfm(dfm_match(ValDFMTags, featnames(TrainDFMTags)))
+identical(featnames(TrainDFMTags), featnames(ValDFM))
+
+ValGenres <- convert(ValDFMGenre, to = "data.frame")
+
+YVal = ValGenres$yaoi
+XValA = convert(ValDFM, to = "data.frame")
+XVal = subset(XValA, select= -c(doc_id))
+
+YVal2 = factor(YVal)
+ValDataF = cbind.data.frame("Yaoi" = YVal2, XVal)
+names(ValDataF) <- make.names(names(ValDataF), unique = TRUE)
+identical(colnames(ValDataF), colnames(TrainDataF))
+```
+
+Decision Tree
+```{r fig.width=15}
+# TrainData
+# TrainData2
+
+# TrainDataF<-TrainDataF[complete.cases(TrainDataF),]
+# names(TrainDataF) <- make.names(names(TrainDataF), unique = TRUE)
+
+m1=tree(Yaoi~ ., data = TrainDataF)
+summary(m1)
+plot(m1)
+text(m1,pretty=1)
+
+predTree=predict(m1,ValDataF,type="class")
+table(predTree,ValDataF$Yaoi)
+mean(predTree!=ValDataF$Yaoi)
+
+```
+
+
+```{r fig.width=15}
+library(Matrix)
+
+set.seed(4)
+RandForest1=randomForest(Yaoi~ ., data = TrainDataF,mtry=3,importance=TRUE)
+RandForest1
+# plot(RandForest)
+
+RandForest2=randomForest(Yaoi~ ., data = TrainDataF,mtry=6,importance=TRUE)
+RandForest2
+summary(RandForest2)
+# plot(RandForest)
+
+RandForest3=randomForest(Yaoi~ ., data = TrainDataF,mtry=9,importance=TRUE)
+RandForest3
+# plot(RandForest)
+# text(m4,pretty=0)
+
+RandForest4=randomForest(Yaoi~ ., data = TrainDataF,mtry=12,importance=TRUE)
+RandForest4
+```
+
+
+```{r fig.width=15}
+predRF1=predict(RandForest1,ValDataF,type="class")
+table(predRF1,ValDataF$Yaoi)
+RandForestError1 = mean(predRF1!=ValDataF$Yaoi)
+RandForestError1
+
+predRF2=predict(RandForest2,ValDataF,type="class")
+table(predRF2,ValDataF$Yaoi)
+RandForestError2 = mean(predRF2!=ValDataF$Yaoi)
+RandForestError2
+
+predRF3=predict(RandForest3,ValDataF,type="class")
+table(predRF3,ValDataF$Yaoi)
+RandForestError3 = mean(predRF3!=ValDataF$Yaoi)
+RandForestError3
+
+predRF4=predict(RandForest4,ValDataF,type="class")
+table(predRF4,ValDataF$Yaoi)
+RandForestError4 = mean(predRF4!=ValDataF$Yaoi)
+RandForestError4
+
+
+cbind.data.frame(RandForestError1, RandForestError2, RandForestError3, RandForestError4)
+importance(RandForest3)
+varImpPlot(RandForest3)
+
+```
+
+
+
+
+
+
+
+
+# ! WARNING. WILL TAKE A LONG TIME TO FINISH IF YOU RUN THIS SECTION !
+
+```{r}
+cost=c(0.001,0.01,0.1,1,10,100)
+
+
+tune_linear=tune(svm,Yaoi~ female_protagonist + male_protagonist + handsome_male_lead + beautiful_female_lead + r.pe + doting_love_interests + showbiz, data=TrainDataF,kernel="linear",ranges=list(cost=cost))
+
+
+summary(tune_linear)
+tune_linear$best.parameters
+best_linear=tune_linear$best.model
+summary(best_linear)
+
+
+plot(best_linear, TrainDataF, female_protagonist ~ male_protagonist,
+     slice = list(showbiz = 1, r.pe = 1,
+                  handsome_male_lead = 1, beautiful_female_lead = 0,
+                  doting_love_interests = 1),xlim=c(-0.5,1.5),ylim=c(-0.5,1.5))
+
+
+pred <- predict(best_linear, ValDataF)
+table(pred, ValDataF$Yaoi)
+mean(pred!=ValDataF$Yaoi)
+
+
+```
+
+Results
+
+```{r}
+library(ROCR)
+linear_mod=update(best_linear,probability=TRUE)
+prob_linear=predict(linear_mod,ValDataF,probability = TRUE)
+prob_linear=attr(prob_linear,"probabilities")[,2]
+
+prob_Forest=predict(RandForest2,ValDataF,probability = TRUE)
+prob_Forest=attr(prob_Forest,"probabilities")[,2]
+
+```
+
+
+```{r}
+
+
+probRF1 = predict(RandForest1, ValDataF, type="prob")[,2]
+probRF2 = predict(RandForest2, ValDataF, type="prob")[,2]
+probRF3 = predict(RandForest3, ValDataF, type="prob")[,2]
+probRF4 = predict(RandForest4, ValDataF, type="prob")[,2]
+
+
+predObj1 = prediction(probRF1, ValDataF$Yaoi)
+predObj2 = prediction(probRF2, ValDataF$Yaoi)
+predObj3 = prediction(probRF3, ValDataF$Yaoi)
+predObj4 = prediction(probRF4, ValDataF$Yaoi)
+
+
+perf1 = performance(predObj1, "tpr", "fpr")
+perf2 = performance(predObj2, "tpr", "fpr")
+perf3 = performance(predObj3, "tpr", "fpr")
+perf4 = performance(predObj4, "tpr", "fpr")
+
+
+plot(perf1, col="red", lwd=2, main="Random Forests")
+plot(perf2, col="blue", lwd=2, add=TRUE)
+plot(perf3, col="pink", lwd=2, add=TRUE)
+plot(perf4, col="purple", lwd=2, add=TRUE)
+
+
+
+auc1 = performance(predObj1, "auc")@y.values[[1]]
+auc2 = performance(predObj2, "auc")@y.values[[1]]
+auc3 = performance(predObj3, "auc")@y.values[[1]]
+auc4 = performance(predObj4, "auc")@y.values[[1]]
+
+legend("bottomright",
+       legend = c(paste0("mtry=3  (AUC=",  round(auc1, 3), ")"),
+                  paste0("mtry=6  (AUC=",  round(auc2, 3), ")"),
+                  paste0("mtry=9  (AUC=",  round(auc3, 3), ")"),
+                  paste0("mtry=12 (AUC=",  round(auc4, 3), ")")),
+       col = c("red", "blue", "pink", "purple"),
+       lwd = 2, cex = 0.9)
+
+
+```
+
+
+```{r}
+probTree = predict(m1, ValDataF, type="vector")[,2]
+
+# ROCR objects
+predObjTree = prediction(probTree, ValDataF$Yaoi)
+perfTree = performance(predObjTree, "tpr", "fpr")
+
+# AUC
+aucTree = performance(predObjTree, "auc")@y.values[[1]]
+
+# Plot
+plot(perfTree, col="red", lwd=2, main="Decision Tree")
+abline(a=0, b=1, lty=2, col="gray")
+legend("bottomright",
+       legend = paste0("Decision Tree (AUC=", round(aucTree, 3), ")"),
+       col = "red", lwd = 2)
+```
+
+AI disclaimer
+The Google Gemini embedded in Google search was used in small amounts when I forgot what the exact term for a function was.
+
+
+References
+
+https://www.reddit.com/r/MLQuestions/comments/1l4r9d3/can_categorical_variables_be_used_in_lda_or_qda/https://www.reddit.com/r/MLQuestions/comments/1l4r9d3/can_categorical_variables_be_used_in_lda_or_qda/
+
+https://stackoverflow.com/questions/40436298/why-do-i-get-a-rank-deficiency-in-the-qda
